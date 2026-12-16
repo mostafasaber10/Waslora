@@ -64,7 +64,7 @@ async function exercise(location, folder) {
   });
   async function until(test) {
     for (let i = 0; i < 400 && !test(); i++) await sleep(25);
-    assert.ok(test(), JSON.stringify([get('connection').textContent, get('status').textContent]));
+    assert.ok(test(), JSON.stringify([get('connection').textContent, get('status').textContent, writes, reads]));
   }
   await until(() => refresh && get('connection').textContent?.startsWith('Connected'));
   const post = body => fetch(new URL('exchange', location), {

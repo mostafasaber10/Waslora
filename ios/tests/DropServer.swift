@@ -5,6 +5,7 @@ import Network
 @main
 struct DropServer {
     static func main() throws {
+        UserDefaults.standard.set("en", forKey: "language")
         let inbox = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let session = TransferSession(inbox: inbox)
         let token = UUID().uuidString.lowercased()

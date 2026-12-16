@@ -150,12 +150,14 @@ final class TransferSession {
         if action == "begin" || action == "write" {
             guard let hash = request["sha"] as? String, hash.count == 64, hash.allSatisfy(\.isHexDigit),
                   let size = request["size"] as? Int64, size >= 0, size <= 100 * 1024 * 1024 * 1024,
-                  body.count <= chunkSize, !name.isEmpty, name.utf8.count <= 2048 else { throw invalid }
+                  body.count <= chunkSize, !name.isEmpty, name.utf8.count <= 2048 else {
+                throw WasloraError("بيانات الملف غير صالحة.", "Invalid file metadata.")
+            }
             let id = hash + ":" + name
             if finished.contains(id) { return try JSONSerialization.data(withJSONObject: ["offset": size, "done": true]) }
             let names = name.components(separatedBy: "/")
             guard names.count <= 32, names.allSatisfy({ !$0.hasPrefix(".") && !$0.isEmpty && !$0.contains("\\") && $0 == WasloraFiles.safeFilename($0) }),
-                  let leaf = names.last else { throw invalid }
+                  let leaf = names.last else { throw WasloraError("مسار المجلد غير مدعوم.", "Invalid folder path.") }
             let manager = FileManager.default
             let file: URL
             if let existing = parts[id] { file = existing }
@@ -166,14 +168,17 @@ final class TransferSession {
                 try Data().write(to: file, options: .withoutOverwriting)
                 parts[id] = file
             }
-            var total = WasloraFiles.size(file)
+            // URL resource values may be cached after earlier writes. The open file
+            // descriptor gives the actual committed byte offset even after a lost ACK.
+            let writer = try FileHandle(forWritingTo: file)
+            defer { try? writer.close() }
+            var total = Int64(try writer.seekToEnd())
             if action == "write" {
-                guard total == offset, total + Int64(body.count) <= size else { throw invalid }
+                guard total == offset, total + Int64(body.count) <= size else {
+                    throw WasloraError("موضع الاستكمال غير متطابق.", "Offset mismatch \(offset) vs \(total).")
+                }
                 let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
                 guard free > body.count + 64 * 1024 * 1024 else { throw WasloraError("المساحة غير كافية.", "Not enough space.") }
-                let writer = try FileHandle(forWritingTo: file)
-                defer { try? writer.close() }
-                try writer.seekToEnd()
                 try writer.write(contentsOf: body)
                 total += Int64(body.count)
             }
@@ -181,7 +186,7 @@ final class TransferSession {
                 guard try WasloraFiles.digest(file).map({ String(format: "%02x", $0) }).joined() == hash else {
                     try? manager.removeItem(at: file)
                     parts.removeValue(forKey: id)
-                    throw invalid
+                    throw WasloraError("بصمة الملف غير متطابقة.", "File digest mismatch.")
                 }
                 var parent = inbox.resolvingSymlinksInPath()
                 for component in names.dropLast() {
