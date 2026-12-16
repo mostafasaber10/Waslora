@@ -19,7 +19,7 @@ enum StudioTool: String, CaseIterable, Identifiable {
         case .backdrop: return tr("تغيير الخلفية", "Replace background")
         case .denoise: return tr("تقليل الضوضاء", "Reduce noise")
         case .cutSilence: return tr("حذف فترات الصمت", "Cut silence")
-        case .karaoke: return tr("كاريوكي ستيريو", "Stereo karaoke")
+        case .karaoke: return tr("كاريوكي · إزالة الغناء", "Karaoke · remove vocals")
         case .mix: return tr("مزج الغناء والموسيقى", "Mix vocals and music")
         case .ringtone: return tr("نغمة رنين", "Ringtone")
         case .captions: return tr("تفريغ الكلام وترجمته كتابةً", "Transcribe and caption")

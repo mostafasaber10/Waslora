@@ -45,13 +45,16 @@ jobs:
       - name: Validate app metadata
         run: plutil -lint ios/Waslora/Info.plist
 
+      - name: Verify and prepare offline Spleeter models and static libraries
+        run: python3 ios/scripts/prepare-stems.py
+
       - name: Check file integrity and M4A decoding on macOS
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/ios
           xcrun --sdk macosx swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" \
-            ios/Waslora/Models.swift \
+            @build/ios/mac-stems.rsp ios/Waslora/Models.swift \
             ios/Waslora/AudioConverter.swift \
             ios/Waslora/AudioEffects.swift \
             ios/Waslora/MediaStudio.swift \
@@ -81,6 +84,7 @@ jobs:
             -scheme Waslora \
             -configuration Debug \
             -sdk iphonesimulator \
+            -xcconfig build/ios/iphonesimulator.xcconfig \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/ios \
             CODE_SIGNING_ALLOWED=NO \
@@ -89,6 +93,7 @@ jobs:
 
       - name: Package Simulator app
         run: |
+          cp build/ios/audio-resources/* build/ios/Build/Products/Debug-iphonesimulator/Waslora.app/
           ditto -c -k --sequesterRsrc --keepParent \
             build/ios/Build/Products/Debug-iphonesimulator/Waslora.app \
             build/ios/Waslora-iOS-Simulator.zip
@@ -110,6 +115,7 @@ jobs:
             -scheme Waslora \
             -configuration Release \
             -sdk iphoneos \
+            -xcconfig build/ios/iphoneos.xcconfig \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/ios-device \
             ARCHS=arm64 \
@@ -132,6 +138,8 @@ jobs:
           }
           trap 'report_packaging_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
           device_app="$GITHUB_WORKSPACE/build/ios-device/Build/Products/Release-iphoneos/Waslora.app"
+          cp build/ios/audio-resources/* "$device_app/"
+          test -s "$device_app/vocals.fp16.onnx" && test -s "$device_app/accompaniment.fp16.onnx"
           ipa_output="$GITHUB_WORKSPACE/build/ios/Waslora-iOS-unsigned.ipa"
           echo "::notice title=IPA device app::$device_app"
           device_platform=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$device_app/Info.plist")

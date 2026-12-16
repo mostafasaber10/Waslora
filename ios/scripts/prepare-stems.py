@@ -55,9 +55,14 @@ def library(platform, name, url, sha):
         binary = base / entry["LibraryPath"]
         if binary.suffix == ".framework":
             binary = binary / binary.stem
-        if not binary.is_file():
+        versioned = binary.parent / "Versions" / "A" / binary.name
+        if versioned.is_file():
+            binary = versioned
+        if not binary.is_file() or binary.stat().st_size < 1000000:
             raise FileNotFoundError(binary)
-        result[sdk] = (binary, base)
+        archive = cache / f"lib{name}-{sdk}.a"
+        shutil.copyfile(binary, archive)
+        result[sdk] = (archive, base)
     return result
 
 

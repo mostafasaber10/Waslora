@@ -153,11 +153,15 @@ struct StudioView: View {
             Text(tr("الحد الأقصى للحجم. قد يستغرق الوصول له عدة محاولات.", "Maximum file size. Several encoding passes may be needed.")).font(.footnote)
         }
         if job.tool == .mix || job.tool == .karaoke {
+            #if WASLORA_STEMS
+            Text(tr("يفصل Spleeter الغناء والموسيقى على الجهاز. جرّب المعاينة لأن النتيجة تعتمد على التسجيل.", "Spleeter separates vocals and music on this device. Preview first as quality varies by recording.")).font(.footnote)
+            #else
             Text(tr("يعتمد على فصل الوسط والجوانب في تسجيل ستيريو. قد تتأثر بعض الآلات ويظل جزء من الغناء.", "Uses stereo centre cancellation. Some instruments may be affected and some vocals can remain.")).font(.footnote)
+            #endif
             if job.tool == .mix {
-                Text(tr("الوسط · الغناء", "Centre · vocals"))
+                Text(tr("الغناء", "Vocals"))
                 Slider(value: $job.voice, in: 0...1.5)
-                Text(tr("الجوانب · الموسيقى", "Sides · music"))
+                Text(tr("الموسيقى", "Music"))
                 Slider(value: $job.music, in: 0...1.5)
             }
         }
