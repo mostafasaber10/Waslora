@@ -15,7 +15,7 @@ enum MediaCategory: String, CaseIterable, Identifiable {
         switch self {
         case .all: return true
         case .video: return ["mp4", "m4v", "mov", "mkv", "webm", "3gp"].contains(ext)
-        case .audio: return ["mp3", "m4a", "aac", "wav", "ogg", "flac"].contains(ext)
+        case .audio: return ["mp3", "m4a", "aac", "wav", "ogg", "flac", "m4r", "caf", "aif", "aiff"].contains(ext)
         case .image: return ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp"].contains(ext)
         case .other: return !MediaCategory.video.matches(url) && !MediaCategory.audio.matches(url) && !MediaCategory.image.matches(url)
         }
@@ -92,7 +92,26 @@ enum WasloraFiles {
         return .other
     }
 
+    static func temporary(_ ext: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+    }
+
+    static func size(_ url: URL) -> Int64 {
+        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
     static func readableSize(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
+}
+
+func tr(_ arabic: String, _ english: String) -> String {
+    UserDefaults.standard.string(forKey: "language") == "en" ? english : arabic
+}
+
+struct WasloraError: LocalizedError {
+    let arabic: String
+    let english: String
+    init(_ arabic: String, _ english: String) { self.arabic = arabic; self.english = english }
+    var errorDescription: String? { tr(arabic, english) }
 }

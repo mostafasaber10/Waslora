@@ -8,6 +8,17 @@ enum DownloadStatus: String, Codable {
     var isActive: Bool { self == .queued || self == .downloading }
 }
 
+enum OutputChoice: String, Codable, CaseIterable {
+    case original, sound, both
+    var label: String {
+        switch self {
+        case .original: return tr("الأصل", "Original")
+        case .sound: return tr("الصوت", "Audio")
+        case .both: return tr("الاثنان", "Both")
+        }
+    }
+}
+
 struct DownloadRow: Identifiable, Codable {
     let id: UUID
     let url: String
@@ -16,6 +27,13 @@ struct DownloadRow: Identifiable, Codable {
     var status: DownloadStatus
     var filename: String?
     fileprivate var taskIdentifier: Int?
+    var originalLink: String?
+    var choice: OutputChoice?
+    var earliest: Date?
+    var wifiOnly: Bool?
+    var pendingAudio: Bool?
+    var sendToComputer: Bool?
+    var audioName: String?
 }
 
 final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
@@ -61,12 +79,14 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         }
     }
 
-    func start(_ text: String) throws {
+    func start(_ text: String, source: String? = nil, output: OutputChoice = .original,
+               earliest: Date? = nil, wifiOnly: Bool = false, send: Bool = false) throws {
         let url = try Self.validURL(text)
         try queue.sync {
             try prepareStorage()
             let row = DownloadRow(id: UUID(), url: url.absoluteString, progress: 0,
-                                  state: "في قائمة التنزيل", status: .queued)
+                                  state: tr("في قائمة التنزيل", "Queued"), status: .queued, originalLink: source, choice: output,
+                                  earliest: earliest, wifiOnly: wifiOnly, sendToComputer: send)
             records.insert(row, at: 0)
             createTask(at: 0, useResumeData: false)
         }
@@ -78,7 +98,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                   let task = self.activeTasks[id] else { return }
             task.suspend()
             self.records[index].status = .paused
-            self.records[index].state = "متوقف مؤقتًا"
+            self.records[index].state = tr("متوقف مؤقتًا", "Paused")
             self.persistAndPublish()
         }
     }
@@ -88,7 +108,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             guard let index = self.index(for: id), self.records[index].status == .paused else { return }
             if let task = self.activeTasks[id] {
                 self.records[index].status = .queued
-                self.records[index].state = "جارٍ استكمال التنزيل…"
+                self.records[index].state = tr("جارٍ استكمال التنزيل…", "Resuming…")
                 self.persistAndPublish()
                 task.resume()
             } else {
@@ -109,7 +129,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         queue.async {
             guard let index = self.index(for: id), self.records[index].status != .completed else { return }
             self.records[index].status = .cancelled
-            self.records[index].state = "تم إلغاء التنزيل"
+            self.records[index].state = tr("تم إلغاء التنزيل", "Cancelled")
             self.records[index].taskIdentifier = nil
             self.activeTasks.removeValue(forKey: id)?.cancel()
             self.removeResumeData(for: id)
@@ -149,11 +169,29 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             }
             // This move must finish before the URLSession callback returns; its
             // temporary download URL is deleted by the system afterwards.
+            if let link = records[index].originalLink, let post = URL(string: link), ThreadsLink.isPost(post) {
+                guard response.url?.scheme == "https",
+                      response.mimeType?.hasPrefix("video/") == true || response.mimeType == "application/octet-stream" else {
+                    throw WasloraError("لم يستلم التطبيق فيديو من Threads.", "Threads did not return video.")
+                }
+                let stream = try FileHandle(forReadingFrom: location)
+                defer { try? stream.close() }
+                let header = try stream.read(upToCount: 32) ?? Data()
+                guard header.count >= 12, String(decoding: header[4..<8], as: UTF8.self) == "ftyp" else {
+                    throw WasloraError("فيديو Threads بصيغة غير مدعومة.", "Unsupported Threads media.")
+                }
+                suggested = "Threads-" + post.lastPathComponent + ".mp4"
+            }
             let destination = try WasloraFiles.commitTemporaryFile(location, named: suggested)
             records[index].filename = destination.lastPathComponent
             records[index].progress = 1
             records[index].status = .completed
-            records[index].state = "اكتمل: \(destination.lastPathComponent)"
+            records[index].state = tr("اكتمل", "Completed") + " · " + destination.lastPathComponent
+            if let choice = records[index].choice, choice != .original {
+                records[index].pendingAudio = true
+                records[index].state = tr("جارٍ استخراج الصوت…", "Extracting audio…")
+                convert(at: index)
+            } else if records[index].sendToComputer == true { queueForTransfer(destination) }
             removeResumeData(for: records[index].id)
         } catch {
             records[index].status = .failed
@@ -173,9 +211,53 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                 try? data.write(to: resumeURL(for: id), options: .atomic)
             }
             records[index].status = .failed
-            records[index].state = "فشل التنزيل: \(error.localizedDescription)"
+            records[index].state = tr("فشل التنزيل", "Download failed") + " · " + error.localizedDescription
         }
         persistAndPublish()
+    }
+
+    private var conversions = Set<UUID>()
+
+    private func queueForTransfer(_ url: URL) {
+        TransferOutbox.enqueue(url)
+    }
+
+    private func convert(at index: Int) {
+        let row = records[index]
+        guard let name = row.filename, WasloraFiles.safeFilename(name) == name,
+              conversions.insert(row.id).inserted else { return }
+        let source = WasloraFiles.directory.appendingPathComponent(name)
+        Task {
+            do {
+                let result = try await AudioConverter.toM4A(source)
+                self.queue.async {
+                    self.conversions.remove(row.id)
+                    guard let i = self.index(for: row.id) else { return }
+                    if row.choice == .sound {
+                        self.records[i].filename = result.lastPathComponent
+                        // Retain the original until the converted file has been validated and committed.
+                        try? FileManager.default.removeItem(at: source)
+                    }
+                    self.records[i].audioName = result.lastPathComponent
+                    self.records[i].pendingAudio = false
+                    self.records[i].state = tr("اكتمل التحويل", "Audio ready")
+                    if row.sendToComputer == true {
+                        if row.choice == .both { self.queueForTransfer(source) }
+                        self.queueForTransfer(result)
+                    }
+                    DispatchQueue.main.async { NotificationCenter.default.post(name: .wasloraConverted, object: nil) }
+                    self.persistAndPublish()
+                }
+            } catch {
+                self.queue.async {
+                    self.conversions.remove(row.id)
+                    guard let i = self.index(for: row.id) else { return }
+                    self.records[i].pendingAudio = false
+                    self.records[i].state = tr("حُفظ الأصل. تعذر استخراج الصوت. ", "Original saved. Audio extraction failed. ") + error.localizedDescription
+                    self.persistAndPublish()
+                }
+            }
+        }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -187,6 +269,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
     }
 
     private func restore(_ liveTasks: [URLSessionTask], savedIDs: Set<UUID>) {
+        for i in records.indices where records[i].pendingAudio == true { convert(at: i) }
         var liveIDs = Set<UUID>()
         for case let task as URLSessionDownloadTask in liveTasks {
             let id = task.taskDescription.flatMap(UUID.init(uuidString:)) ?? UUID()
@@ -214,10 +297,10 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             activeTasks[id] = task
             if records[index].status == .paused {
                 if task.state != .suspended { task.suspend() }
-                records[index].state = "متوقف مؤقتًا"
+                records[index].state = tr("متوقف مؤقتًا", "Paused")
             } else {
                 records[index].status = .queued
-                records[index].state = "جارٍ استكمال التنزيل…"
+                records[index].state = tr("جارٍ استكمال التنزيل…", "Resuming…")
                 task.resume()
             }
         }
@@ -244,9 +327,15 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             task = session.downloadTask(withResumeData: data)
             records[index].state = "جارٍ محاولة استكمال التنزيل…"
         } else {
-            task = session.downloadTask(with: url)
+            var request = URLRequest(url: url)
+            request.allowsCellularAccess = records[index].wifiOnly != true
+            task = session.downloadTask(with: request)
             records[index].progress = 0
-            records[index].state = useResumeData ? "جارٍ إعادة التنزيل من البداية…" : "في قائمة التنزيل"
+            records[index].state = useResumeData ? tr("جارٍ إعادة التنزيل من البداية…", "Restarting…") : tr("في قائمة التنزيل", "Queued")
+        }
+        if let date = records[index].earliest, date > Date() {
+            task.earliestBeginDate = date
+            records[index].state = tr("مجدول", "Scheduled") + " · " + date.formatted()
         }
         task.taskDescription = id.uuidString
         records[index].taskIdentifier = task.taskIdentifier
@@ -306,12 +395,12 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         DispatchQueue.main.async { self.tasks = snapshot }
     }
 
-    private static func validURL(_ text: String) throws -> URL {
+    static func validURL(_ text: String) throws -> URL {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let components = URLComponents(string: value), let url = components.url,
               components.scheme?.lowercased() == "https", let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil else {
-            throw failure("أدخل رابط ملف HTTPS صالحًا؛ روابط صفحات المنصات لا تُحوّل إلى فيديو في نسخة الآيفون الحالية.")
+            throw failure(tr("أدخل رابط HTTPS صالحًا.", "Enter a valid HTTPS link."))
         }
         return url
     }
@@ -342,4 +431,8 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
     private static func failure(_ message: String) -> NSError {
         NSError(domain: "WasloraDownload", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
+}
+
+extension Notification.Name {
+    static let wasloraConverted = Notification.Name("WasloraConverted")
 }

@@ -11,6 +11,9 @@
 	<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key><true/>
+	<key>NSFaceIDUsageDescription</key><string>افتح المجلد الخاص باستخدام Face ID. Unlock your private folder with Face ID.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>تحويل الكلام في المقطع المختار إلى نص. Transcribe speech in the selected media.</string>
+	<key>UIBackgroundModes</key><array><string>audio</string></array>
 	<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 	<key>UILaunchScreen</key><dict/>
 	<key>NSLocalNetworkUsageDescription</key><string>يستخدم Waslora الشبكة المحلية لنقل الملفات بين الآيفون والكمبيوتر.</string>

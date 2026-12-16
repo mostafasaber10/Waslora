@@ -15,10 +15,10 @@ struct WasloraApp: App {
                 .environmentObject(downloads)
                 .environmentObject(library)
                 .environmentObject(transfer)
-                .tint(Color(red: 0.12, green: 0.70, blue: 0.65))
+                .onReceive(NotificationCenter.default.publisher(for: .wasloraReceived)) { _ in library.reload() }
                 .onAppear { library.reload() }
                 .onChange(of: scenePhase) { phase in
-                    if phase == .background { transfer.stop() }
+                    if phase == .background { library.lock() }
                     if phase == .active { library.reload() }
                 }
         }

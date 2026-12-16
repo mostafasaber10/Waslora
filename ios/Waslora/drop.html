@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Waslora Drop</title>
+<style>
+:root{color-scheme:light dark;--accent:#29c7af}
+body{font:16px/1.6 system-ui;margin:3vh auto;padding:0 18px;max-width:780px;background:#f2f6fa;color:#15223b}
+h1{direction:ltr;letter-spacing:-1px;text-align:center}h2{font-size:18px;margin:0 0 12px}
+section{background:#fff;border-radius:18px;margin:14px 0;padding:18px;border:1px solid #dbe4ee}
+#drop{border:2px dashed #21a793;text-align:center}#drop.active{background:#24c3a322}
+button,.pick{display:inline-block;margin:4px 0;padding:10px 16px;font:inherit;font-weight:600;background:var(--accent);border-radius:10px;cursor:pointer;border:0;color:#082d35}
+input[type=file]{display:none}input[type=text]{padding:10px;font:inherit;max-width:70%;border-radius:10px;border:1px solid #aaa}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:9px 0;border-top:1px solid #8792ac44}
+.row span{flex:1;min-width:0;overflow-wrap:anywhere}p{margin:8px 0;overflow-wrap:anywhere}video{width:100%;max-height:50vh}
+#messages{max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}progress{width:100%;accent-color:var(--accent)}
+@media(prefers-color-scheme:dark){body{background:#0d1423;color:#eef3fc}section{background:#161f32;border-color:#26354a}}
+</style>
+<h1>Waslora Drop</h1>
+<div id="connection" role="status"></div>
+<section id="drop">
+<h2 data-en="Drop files here">اسحب الملفات هنا</h2>
+<label class="pick"><span data-en="Choose files">اختيار ملفات</span><input type="file" id="files" multiple></label>
+<label class="pick"><span data-en="Choose folder">اختيار مجلد</span><input type="file" id="folder" webkitdirectory multiple></label>
+<p id="status" role="status"></p><progress max="1" value="0" id="progress"></progress>
+</section>
+<section>
+<h2 data-en="Shared from iPhone">الملفات المرسلة من الآيفون</h2>
+<label><input type="checkbox" id="auto"> <span data-en="Automatically receive queued files">استلام الملفات المرسلة تلقائيًا</span></label>
+<div id="list"></div><video id="player" controls playsinline hidden></video>
+</section>
+<section><h2 data-en="Messages and links">الرسائل والروابط</h2>
+<div id="messages"></div>
+<form><input type="text" maxlength="2000" id="message" required><button data-en="Send">إرسال</button></form>
+</section>
+<script src="drop.js"></script>
+</html>
