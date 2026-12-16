@@ -76,13 +76,16 @@ enum Transcript {
     }
 
     static func summary(_ captions: [Caption]) -> String {
-        let words = captions.map { line in
-            Set(line.text.lowercased().split(whereSeparator: { !$0.isLetter }).filter { $0.count >= 4 })
+        let words: [Set<String>] = captions.map { line in
+            let tokens = line.text.lowercased().components(separatedBy: CharacterSet.letters.inverted)
+            return Set(tokens.filter { $0.count >= 4 })
         }
-        var counts = [Substring: Int]()
+        var counts = [String: Int]()
         for word in words.joined() { counts[word, default: 0] += 1 }
-        let scores = words.map { group in
-            group.reduce(0.0) { $0 + log(1 + Double(counts[$1, default: 0])) } / sqrt(Double(max(1, group.count)))
+        let scores = words.map { group -> Double in
+            var score = 0.0
+            for word in group { score += log(1.0 + Double(counts[word] ?? 0)) }
+            return score / sqrt(Double(max(1, group.count)))
         }
         let top = scores.indices.sorted { scores[$0] > scores[$1] }.prefix(6).sorted()
         return top.map { "• " + captions[$0].text }.joined(separator: "\n")
