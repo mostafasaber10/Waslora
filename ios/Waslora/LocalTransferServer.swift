@@ -115,7 +115,7 @@ final class LocalTransferServer: ObservableObject {
     }
 }
 
-private final class TransferConnection {
+final class TransferConnection {
     private let connection: NWConnection
     private let token: String
     private let session: TransferSession

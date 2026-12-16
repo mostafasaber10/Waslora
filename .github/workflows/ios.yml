@@ -53,9 +53,23 @@ jobs:
           xcrun --sdk macosx swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" \
             ios/Waslora/Models.swift \
             ios/Waslora/AudioConverter.swift \
+            ios/Waslora/AudioEffects.swift \
+            ios/Waslora/MediaStudio.swift \
+            ios/Waslora/Threads.swift \
             ios/tests/CoreSmoke.swift \
             -o build/ios/core-smoke 2>&1 | tee build/ios/core-smoke-build.log
           build/ios/core-smoke 2>&1 | tee build/ios/core-smoke.log
+
+      - name: Verify iOS Drop encryption, recovery and file integrity on loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" \
+            ios/Waslora/Models.swift ios/Waslora/TransferSession.swift \
+            ios/Waslora/LocalTransferServer.swift ios/tests/DropServer.swift \
+            -o build/ios/drop-server 2>&1 | tee build/ios/drop-build.log
+          cp ios/Waslora/drop.html ios/Waslora/drop.js build/ios/
+          node ios/tests/DropSmoke.cjs build/ios/drop-server 2>&1 | tee build/ios/drop-smoke.log
 
       - name: Build unsigned Simulator app
         shell: bash

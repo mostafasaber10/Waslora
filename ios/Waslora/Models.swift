@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 enum MediaCategory: String, CaseIterable, Identifiable {
     case all = "الكل"
@@ -102,6 +103,14 @@ enum WasloraFiles {
 
     static func readableSize(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    static func digest(_ url: URL) throws -> Data {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hasher = SHA256()
+        while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty { hasher.update(data: data) }
+        return Data(hasher.finalize())
     }
 }
 

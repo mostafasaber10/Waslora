@@ -3,6 +3,15 @@ import QuickLook
 import AVKit
 import UniformTypeIdentifiers
 
+private final class TranscriptPlayback: AVPlayer {
+    private var scope: URL?
+    init(source: URL) {
+        scope = source.startAccessingSecurityScopedResource() ? source : nil
+        super.init(playerItem: AVPlayerItem(url: source))
+    }
+    deinit { scope?.stopAccessingSecurityScopedResource() }
+}
+
 struct StudioView: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var job = StudioJob()
@@ -221,7 +230,8 @@ struct StudioView: View {
             if request.tool == .captions {
                 do {
                     captions = try await Transcript.make(source, language: request.language)
-                    player = AVPlayer(url: source)
+                    try Task.checkCancellation()
+                    player = TranscriptPlayback(source: source)
                     status = ""
                 } catch { self.error = error.localizedDescription; status = "" }
                 return

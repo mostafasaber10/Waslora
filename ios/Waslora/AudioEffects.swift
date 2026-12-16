@@ -21,7 +21,11 @@ enum AudioEffects {
         var keep = false
         defer { if !keep { try? FileManager.default.removeItem(at: temporary) } }
         let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
-        var writer: AVAudioFile? = try AVAudioFile(forWriting: temporary, settings: format.settings)
+        var wav = settings
+        wav[AVLinearPCMIsFloatKey] = false
+        wav[AVLinearPCMBitDepthKey] = 16
+        var writer: AVAudioFile? = try AVAudioFile(forWriting: temporary, settings: wav,
+                                                  commonFormat: .pcmFormatFloat32, interleaved: false)
         var last = [Float](repeating: 0, count: 2)
         var filtered = last
         var amplitude: Float = 0
@@ -67,7 +71,9 @@ enum AudioEffects {
                     let vocal = job.tool == .karaoke ? 0 : centre * job.voice
                     let backing = job.tool == .karaoke ? side : side * job.music
                     channels[0][used] = min(1, max(-1, vocal + backing))
-                    channels[1][used] = min(1, max(-1, vocal - backing))
+                    // Avoid a silent mono downmix when only the side signal is selected.
+                    channels[1][used] = job.tool == .karaoke || job.voice == 0
+                        ? channels[0][used] : min(1, max(-1, vocal - backing))
                 }
                 used += 1
             }

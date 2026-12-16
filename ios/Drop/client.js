@@ -20,6 +20,20 @@ let receiving = false;
 let lastList = '';
 let playing;
 let destination;
+const pending = new Map();
+function showPending() {
+  $('saved').hidden = pending.size === 0;
+  $('pending').textContent = [...pending.keys()].join(' · ');
+}
+$('saved').onclick = async () => {
+  try {
+    for (const [name, confirmed] of [...pending]) {
+      await send({ action: 'ack', name, confirmed });
+      pending.delete(name);
+    }
+  } catch (err) { error(err); }
+  finally { showPending(); }
+};
 
 async function send(request, payload = new Uint8Array()) {
   const nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -111,6 +125,7 @@ async function receive(file, play = false, auto = false) {
       progress(file.name, offset, file.size);
     }
     if (bytesToHex(hash.digest()) !== sha) throw new Error('SHA-256 mismatch');
+    const written = Boolean(output);
     if (output) {
       await output.close();
       output = null;
@@ -129,7 +144,15 @@ async function receive(file, play = false, auto = false) {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     }
-    if (!play) await send({ action: 'ack', name: file.name });
+    if (!play) {
+      // A browser download click can be blocked. Acknowledge a backup only after
+      // a writable stream closes or the user confirms the files on disk.
+      if (!written && file.backup) {
+        pending.set(file.name, file.backup);
+        showPending();
+      }
+      await send({ action: 'ack', name: file.name, confirmed: written ? file.backup : undefined });
+    }
     setStatus(tr('تم التحقق من ', 'Verified ') + file.name);
   } finally {
     if (output) await output.abort().catch(() => {});

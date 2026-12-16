@@ -34,6 +34,8 @@ struct DownloadRow: Identifiable, Codable {
     var pendingAudio: Bool?
     var sendToComputer: Bool?
     var audioName: String?
+    var stagedAudioSource: Bool?
+    var transferGeneration: UUID?
 }
 
 final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
@@ -86,7 +88,8 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             try prepareStorage()
             let row = DownloadRow(id: UUID(), url: url.absoluteString, progress: 0,
                                   state: tr("في قائمة التنزيل", "Queued"), status: .queued, originalLink: source, choice: output,
-                                  earliest: earliest, wifiOnly: wifiOnly, sendToComputer: send)
+                                  earliest: earliest, wifiOnly: wifiOnly, sendToComputer: send,
+                                  transferGeneration: send ? TransferOutbox.generation : nil)
             records.insert(row, at: 0)
             createTask(at: 0, useResumeData: false)
         }
@@ -182,7 +185,10 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                 }
                 suggested = "Threads-" + post.lastPathComponent + ".mp4"
             }
-            let destination = try WasloraFiles.commitTemporaryFile(location, named: suggested)
+            let stage = records[index].choice == .sound
+            let folder = stage ? sourceFolder(records[index].id) : WasloraFiles.directory
+            let destination = try WasloraFiles.commitTemporaryFile(location, named: suggested, in: folder)
+            records[index].stagedAudioSource = stage
             records[index].filename = destination.lastPathComponent
             records[index].progress = 1
             records[index].status = .completed
@@ -191,7 +197,9 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                 records[index].pendingAudio = true
                 records[index].state = tr("جارٍ استخراج الصوت…", "Extracting audio…")
                 convert(at: index)
-            } else if records[index].sendToComputer == true { queueForTransfer(destination) }
+            } else if records[index].sendToComputer == true {
+                TransferOutbox.enqueue(destination, generation: records[index].transferGeneration)
+            }
             removeResumeData(for: records[index].id)
         } catch {
             records[index].status = .failed
@@ -218,15 +226,17 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     private var conversions = Set<UUID>()
 
-    private func queueForTransfer(_ url: URL) {
-        TransferOutbox.enqueue(url)
+    private func sourceFolder(_ id: UUID) -> URL {
+        storageURL.appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
     private func convert(at index: Int) {
         let row = records[index]
         guard let name = row.filename, WasloraFiles.safeFilename(name) == name,
               conversions.insert(row.id).inserted else { return }
-        let source = WasloraFiles.directory.appendingPathComponent(name)
+        let staged = row.stagedAudioSource == true
+        let folder = staged ? sourceFolder(row.id) : WasloraFiles.directory
+        let source = folder.appendingPathComponent(name)
         Task {
             do {
                 let result = try await AudioConverter.toM4A(source)
@@ -235,15 +245,16 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                     guard let i = self.index(for: row.id) else { return }
                     if row.choice == .sound {
                         self.records[i].filename = result.lastPathComponent
-                        // Retain the original until the converted file has been validated and committed.
-                        try? FileManager.default.removeItem(at: source)
+                        // Only remove this job's private staging directory, never a reused library path.
+                        if staged { try? FileManager.default.removeItem(at: folder) }
+                        self.records[i].stagedAudioSource = false
                     }
                     self.records[i].audioName = result.lastPathComponent
                     self.records[i].pendingAudio = false
                     self.records[i].state = tr("اكتمل التحويل", "Audio ready")
                     if row.sendToComputer == true {
-                        if row.choice == .both { self.queueForTransfer(source) }
-                        self.queueForTransfer(result)
+                        if row.choice == .both { TransferOutbox.enqueue(source, generation: row.transferGeneration) }
+                        TransferOutbox.enqueue(result, generation: row.transferGeneration)
                     }
                     DispatchQueue.main.async { NotificationCenter.default.post(name: .wasloraConverted, object: nil) }
                     self.persistAndPublish()
@@ -252,8 +263,19 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                 self.queue.async {
                     self.conversions.remove(row.id)
                     guard let i = self.index(for: row.id) else { return }
+                    if staged {
+                        guard let restored = try? WasloraFiles.commitTemporaryFile(source, named: name) else {
+                            self.records[i].state = tr("تعذر حفظ الملف. تحقق من المساحة وأعد فتح التطبيق.", "Unable to save. Check free space and reopen the app.")
+                            self.persistAndPublish()
+                            return
+                        }
+                        self.records[i].filename = restored.lastPathComponent
+                        self.records[i].stagedAudioSource = false
+                        try? FileManager.default.removeItem(at: folder)
+                    }
                     self.records[i].pendingAudio = false
                     self.records[i].state = tr("حُفظ الأصل. تعذر استخراج الصوت. ", "Original saved. Audio extraction failed. ") + error.localizedDescription
+                    DispatchQueue.main.async { NotificationCenter.default.post(name: .wasloraReceived, object: nil) }
                     self.persistAndPublish()
                 }
             }

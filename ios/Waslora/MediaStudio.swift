@@ -2,7 +2,6 @@ import Foundation
 import AVFoundation
 import Vision
 import CoreImage
-import UIKit
 
 enum StudioTool: String, CaseIterable, Identifiable {
     case extract, silent, replace, trim, merge, compress, enhance, backdrop
@@ -157,7 +156,8 @@ struct StudioJob {
             if export.status == .completed, size > 0, tool != .compress || size <= limit {
                 let check = AVURLAsset(url: output)
                 let actual = try await check.load(.duration)
-                guard actual.seconds.isFinite, actual.seconds > 0, actual.seconds >= cursor.seconds - 0.3,
+                let expected = hasVideo ? cursor : composition.duration
+                guard actual.seconds.isFinite, actual.seconds > 0, actual.seconds >= expected.seconds - 0.3,
                       !(try await check.loadTracks(withMediaType: hasVideo ? .video : .audio)).isEmpty else {
                     throw invalidMedia
                 }

@@ -23,7 +23,9 @@ final class LibraryStore: ObservableObject {
 
     private func contents(_ folder: URL) -> [URL] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
-        let values = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
+        guard let tree = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys),
+                                                       options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        let values = tree.compactMap { $0 as? URL }
         return values.filter {
             guard !$0.lastPathComponent.hasSuffix(".part"), let info = try? $0.resourceValues(forKeys: keys) else { return false }
             return info.isRegularFile == true && info.isSymbolicLink != true
@@ -66,6 +68,7 @@ final class LibraryStore: ObservableObject {
 
     func hide(_ url: URL) {
         guard unlocked, files.contains(url) else { return }
+        TransferOutbox.revoke(url)
         do {
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
             _ = try WasloraFiles.commitTemporaryFile(url, named: url.lastPathComponent, in: privateFolder)
@@ -75,6 +78,7 @@ final class LibraryStore: ObservableObject {
 
     func delete(_ url: URL) {
         guard files.contains(url) else { return }
+        TransferOutbox.revoke(url)
         do { _ = try WasloraFiles.commitTemporaryFile(url, named: url.lastPathComponent, in: trashFolder) }
         catch { self.error = error.localizedDescription }
         reload()
@@ -111,12 +115,3 @@ final class LibraryStore: ObservableObject {
     }
 }
 
-extension WasloraFiles {
-    static func digest(_ url: URL) throws -> Data {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        var hasher = SHA256()
-        while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty { hasher.update(data: data) }
-        return Data(hasher.finalize())
-    }
-}

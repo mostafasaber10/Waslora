@@ -5,13 +5,54 @@ import Combine
 enum TransferOutbox {
     private static let lock = NSLock()
     private static var items = [String: URL]()
-    private static var automatic = Set<String>()
-    static func enqueue(_ url: URL, path: String? = nil, automatic send: Bool = true) {
+    private static var epoch = UUID()
+    private static var backupIDs = [String: String]()
+    private static let savedKey = "drop.confirmedBackups"
+    private static var saved = Set(UserDefaults.standard.stringArray(forKey: savedKey) ?? [])
+    static var generation: UUID {
         lock.lock()
         defer { lock.unlock() }
+        return epoch
+    }
+    static func staging(_ id: UUID) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("WasloraDrop-" + id.uuidString, isDirectory: true)
+    }
+    static func forgetBackups() {
+        lock.lock()
+        defer { lock.unlock() }
+        saved.removeAll()
+        UserDefaults.standard.removeObject(forKey: savedKey)
+    }
+    static func isBackedUp(_ id: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return saved.contains(id)
+    }
+    static func backupID(_ name: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return backupIDs[name]
+    }
+    private static var automatic = Set<String>()
+    static func enqueue(_ url: URL, path: String? = nil, automatic send: Bool = true,
+                        generation: UUID? = nil, backup: String? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let generation, generation != epoch { return }
         let name = path ?? url.lastPathComponent
         items[name] = url
-        if send { automatic.insert(name) }
+        backupIDs[name] = backup
+        if send { automatic.insert(name) } else { automatic.remove(name) }
+    }
+    static func revoke(_ url: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        let names = items.filter { $0.value.standardizedFileURL == url.standardizedFileURL }.keys
+        for name in names {
+            items.removeValue(forKey: name)
+            backupIDs.removeValue(forKey: name)
+            automatic.remove(name)
+        }
     }
     static func snapshot() -> [String: URL] {
         lock.lock()
@@ -26,16 +67,23 @@ enum TransferOutbox {
         defer { lock.unlock() }
         return automatic.contains(name)
     }
-    static func acknowledge(_ name: String) {
+    static func acknowledge(_ name: String, confirmed: String?) {
         lock.lock()
         defer { lock.unlock() }
         automatic.remove(name)
+        if let confirmed, backupIDs[name] == confirmed, saved.insert(confirmed).inserted {
+            UserDefaults.standard.set(Array(saved), forKey: savedKey)
+        }
     }
     static func clear() {
         lock.lock()
-        defer { lock.unlock() }
+        let old = epoch
+        epoch = UUID()
         items.removeAll()
         automatic.removeAll()
+        backupIDs.removeAll()
+        lock.unlock()
+        try? FileManager.default.removeItem(at: staging(old))
     }
     static func position(_ name: String) -> Double { UserDefaults.standard.double(forKey: "played." + name) }
     static func savePosition(_ name: String, _ seconds: Double) {
@@ -44,6 +92,8 @@ enum TransferOutbox {
 }
 
 final class TransferSession {
+    private let inbox: URL
+    init(inbox: URL = WasloraFiles.directory) { self.inbox = inbox }
     let key = SymmetricKey(size: .bits256)
     var secret: String { key.withUnsafeBytes { Data($0).base64EncodedString() } }
     var messages: [String] = []
@@ -89,7 +139,7 @@ final class TransferSession {
         if action == "state" {
             let files: [[String: Any]] = TransferOutbox.snapshot().map { path, url in
                 ["name": path, "size": WasloraFiles.size(url), "auto": TransferOutbox.auto(path),
-                 "time": TransferOutbox.position(path)]
+                 "time": TransferOutbox.position(path), "backup": TransferOutbox.backupID(path) ?? ""]
             }
             return try JSONSerialization.data(withJSONObject: ["files": files, "messages": messages])
         }
@@ -133,7 +183,7 @@ final class TransferSession {
                     parts.removeValue(forKey: id)
                     throw invalid
                 }
-                var parent = WasloraFiles.directory.resolvingSymlinksInPath()
+                var parent = inbox.resolvingSymlinksInPath()
                 for component in names.dropLast() {
                     parent = parent.appendingPathComponent(component, isDirectory: true)
                     if !manager.fileExists(atPath: parent.path) {
@@ -160,7 +210,7 @@ final class TransferSession {
         case "hash":
             let hash = try WasloraFiles.digest(file).map { String(format: "%02x", $0) }.joined()
             return try JSONSerialization.data(withJSONObject: ["sha": hash])
-        case "ack": TransferOutbox.acknowledge(name)
+        case "ack": TransferOutbox.acknowledge(name, confirmed: request["confirmed"] as? String)
         case "position":
             if let value = request["seconds"] as? Double { TransferOutbox.savePosition(name, value) }
         default: throw invalid

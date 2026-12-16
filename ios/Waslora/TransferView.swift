@@ -1,6 +1,7 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 import UniformTypeIdentifiers
+import CryptoKit
 
 struct TransferView: View {
     @EnvironmentObject private var transfer: LocalTransferServer
@@ -46,9 +47,13 @@ struct TransferView: View {
                         Button(tr("إيقاف النسخ التلقائي", "Disable backup"), role: .destructive) {
                             bookmark = Data()
                             transfer.stop()
+                            TransferOutbox.forgetBackups()
+                        }
+                        Button(tr("إعادة نسخ الكل عند الاتصال التالي", "Back up everything next session")) {
+                            TransferOutbox.forgetBackups()
                         }
                     }
-                    Text(tr("ستتاح ملفات المجلد للأجهزة التي معها رابط الجلسة عند بدء النقل. فعّل الاستلام في المتصفح.", "Starting transfer shares the folder with anyone holding the session link. Enable auto-receive in the browser.")).font(.footnote)
+                    Text(tr("تتاح الملفات الجديدة أو المتغيرة لحامل الرابط عند بدء النقل. فعّل الاستلام في المتصفح وأكّد الحفظ. عند تغيير الكمبيوتر اختر إعادة نسخ الكل.", "New or changed files are shared with the link holder at session start. Enable auto-receive and confirm saved files. Reset backup history when switching computers.")).font(.footnote)
                 }.disabled(importing)
                 if transfer.isRunning {
                     Section(tr("الرسائل والروابط", "Messages and links")) {
@@ -91,11 +96,12 @@ struct TransferView: View {
     private func prepare(_ urls: [URL], backup: Bool) {
         importing = true
         status = ""
+        let generation = TransferOutbox.generation
         Task {
             defer { importing = false; library.reload() }
             do {
                 let count = try await Task.detached(priority: .utility) {
-                    try TransferOutbox.importSelection(urls, backup: backup)
+                    try TransferOutbox.importSelection(urls, backup: backup, generation: generation)
                 }.value
                 status = tr("ملفات جاهزة", "Files ready") + " · \(count)"
             } catch { status = error.localizedDescription }
@@ -113,28 +119,33 @@ struct TransferView: View {
 }
 
 extension TransferOutbox {
-    static func importSelection(_ urls: [URL], backup: Bool) throws -> Int {
+    static func importSelection(_ urls: [URL], backup: Bool, generation: UUID) throws -> Int {
         var count = 0
+        let staging = staging(generation)
+        defer { if generation != self.generation { try? FileManager.default.removeItem(at: staging) } }
         for url in urls {
+            guard generation == self.generation else { break }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             if try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true {
-                enqueue(try WasloraFiles.importFile(url), automatic: false)
+                enqueue(try WasloraFiles.importFile(url), automatic: false, generation: generation)
                 count += 1
                 continue
             }
             guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
                                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { throw CocoaError(.fileReadNoPermission) }
-            let staging = FileManager.default.temporaryDirectory.appendingPathComponent("WasloraDrop", isDirectory: true)
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             for case let item as URL in files {
+                guard generation == self.generation else { break }
                 let values = try item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard values.isSymbolicLink != true, values.isRegularFile == true else { continue }
                 let relative = item.pathComponents.dropFirst(url.pathComponents.count - 1).joined(separator: "/")
                 let digest = try WasloraFiles.digest(item).map { String(format: "%02x", $0) }.joined()
+                let id = SHA256.hash(data: Data((digest + ":" + relative).utf8)).map { String(format: "%02x", $0) }.joined()
+                if backup && isBackedUp(id) { continue }
                 let cached = staging.appendingPathComponent(digest)
                 if !FileManager.default.fileExists(atPath: cached.path) { try FileManager.default.copyItem(at: item, to: cached) }
-                enqueue(cached, path: relative, automatic: backup)
+                enqueue(cached, path: relative, automatic: backup, generation: generation, backup: backup ? id : nil)
                 count += 1
             }
         }

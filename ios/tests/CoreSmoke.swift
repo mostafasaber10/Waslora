@@ -46,6 +46,8 @@ struct CoreSmoke {
         try collisionAndPathTests(in: workspace)
         try importTest(in: workspace)
         try await audioTests(in: workspace)
+        try await studioTests(in: workspace)
+        try threadsTests()
         print("Waslora core smoke checks passed: concurrent saves, safe paths, import integrity, M4A export/decode, invalid media rejection.")
     }
 
@@ -154,10 +156,41 @@ struct CoreSmoke {
         catch { /* Expected: malformed inputs must never create a success file. */ }
     }
 
-    private static func pcmTone() -> Data {
+    private static func threadsTests() throws {
+        let sample = #"<video><source src="https://video.example.fbcdn.net/test.mp4?a=1&amp;b=2" type="video/mp4"></video>"#
+        try require(ThreadsLink.embeddedVideo(sample)?.absoluteString == "https://video.example.fbcdn.net/test.mp4?a=1&b=2", "Threads embed")
+        try require(ThreadsLink.isPost(URL(string: "https://www.threads.com/@tester/post/Code_1?x=1")!), "Threads link")
+        try require(ThreadsLink.isPost(URL(string: "https://www.threads.net/@tester/post/Code_1")!), "Threads old domain")
+        try require(ThreadsLink.mediaURL("https://static.xx.fbcdn.net/rsrc.php/animation.mp4") == nil, "UI asset")
+        try require(ThreadsLink.mediaURL("https://assets.example.com/example.mp4") == nil, "Unexpected host")
+    }
+
+    private static func studioTests(in workspace: URL) async throws {
+        let source = workspace.appendingPathComponent("stereo.wav")
+        try pcmTone(stereo: true).write(to: source)
+        for tool in [StudioTool.karaoke, .mix, .denoise, .cutSilence, .extract, .ringtone, .trim] {
+            var job = StudioJob()
+            job.files = [source]
+            job.tool = tool
+            job.end = 0.3
+            let exported = try await job.render(preview: true)
+            defer { try? FileManager.default.removeItem(at: exported) }
+            let audio = try AVAudioFile(forReading: exported)
+            let pcm = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 1024)!
+            try audio.read(into: pcm)
+            try require(pcm.frameLength > 0, "Empty audio for \(tool)")
+            let samples = pcm.floatChannelData!
+            let monoPeak = (0..<Int(pcm.frameLength)).map { abs(samples[0][$0] + samples[Int(pcm.format.channelCount) - 1][$0]) }.max() ?? 0
+            try require(monoPeak > 0.01, "Silent mono playback for \(tool)")
+        }
+        print("Studio WAV and M4A previews decoded with audible mono output")
+    }
+
+    private static func pcmTone(stereo: Bool = false) -> Data {
         let sampleRate: UInt32 = 44_100
         let frames = Int(sampleRate / 2)
-        let byteCount = UInt32(frames * 2)
+        let channels: UInt16 = stereo ? 2 : 1
+        let byteCount = UInt32(frames * 2) * UInt32(channels)
         var result = Data()
         func ascii(_ value: String) { result.append(contentsOf: value.utf8) }
         func littleEndian<T: FixedWidthInteger>(_ value: T) {
@@ -166,12 +199,13 @@ struct CoreSmoke {
         }
         ascii("RIFF"); littleEndian(UInt32(36) + byteCount); ascii("WAVE")
         ascii("fmt "); littleEndian(UInt32(16)); littleEndian(UInt16(1))
-        littleEndian(UInt16(1)); littleEndian(sampleRate); littleEndian(sampleRate * 2)
-        littleEndian(UInt16(2)); littleEndian(UInt16(16))
+        littleEndian(channels); littleEndian(sampleRate); littleEndian(sampleRate * 2 * UInt32(channels))
+        littleEndian(channels * 2); littleEndian(UInt16(16))
         ascii("data"); littleEndian(byteCount)
         for frame in 0..<frames {
             let sample = Int16(sin(2 * Double.pi * 440 * Double(frame) / Double(sampleRate)) * 12_000)
             littleEndian(sample)
+            if stereo { littleEndian(sample / 2) }
         }
         return result
     }
